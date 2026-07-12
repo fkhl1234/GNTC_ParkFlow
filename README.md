@@ -1,4 +1,4 @@
-# 교회 주차 현황판
+# GNTC ParkFlow
 
 Vue 3와 Spring Boot로 만든 실시간 주차 현황 대시보드입니다.
 
