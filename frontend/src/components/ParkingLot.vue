@@ -16,9 +16,7 @@ const parkedCount = computed(() => Math.round(rate.value / 100 * spaces.length))
 
 <template>
   <article class="parking-card" :style="{ '--water': color }">
-    <div class="pin"><span>P{{ lot.id }}</span></div>
-
-    <svg class="parking-svg" viewBox="0 0 180 142" role="img" :aria-label="`${lot.name}, ${lot.available}자리 남음`">
+    <svg class="parking-svg" viewBox="0 0 180 128" role="img" :aria-label="`${lot.name}, 주차율 ${rate}%`">
       <defs>
         <clipPath :id="clipId">
           <path d="M18 7 H151 Q169 7 169 25 V108 Q169 126 151 126 H29 Q11 126 11 108 V31 Q11 18 18 7Z" />
@@ -60,13 +58,8 @@ const parkedCount = computed(() => Math.round(rate.value / 100 * spaces.length))
       <g class="parking-copy">
         <text x="23" y="54" class="direction">{{ lot.direction }} · {{ state }}</text>
         <text x="23" y="71" class="lot-name">{{ lot.name }}</text>
-        <text x="23" y="91" class="available">{{ lot.available }}<tspan> 자리</tspan></text>
-        <text x="153" y="91" text-anchor="end" class="percentage">{{ rate }}%</text>
+        <text x="23" y="96" class="available">{{ rate }}<tspan>%</tspan></text>
       </g>
-      <path class="entrance" d="M151 126 V133 H123 V126" />
-      <text x="137" y="140" text-anchor="middle" class="entrance-label">IN / OUT</text>
     </svg>
-
-    <div class="capacity"><span>{{ lot.occupied }}대 이용 중</span><b>총 {{ lot.capacity }}면</b></div>
   </article>
 </template>

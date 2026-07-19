@@ -34,7 +34,7 @@ npm run dev
 ## 관리자 로그인
 
 - 기본 아이디: `admin`
-- 기본 비밀번호: `parking1234`
+- 기본 비밀번호: `admin`
 
 실제 운영 시에는 반드시 환경변수 `PARKING_ADMIN_USERNAME`, `PARKING_ADMIN_PASSWORD`를 설정해 기본 계정을 변경하세요.
 

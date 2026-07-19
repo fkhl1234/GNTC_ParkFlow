@@ -1,6 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ParkingLot from './components/ParkingLot.vue'
+import blurredMap from './asset/지도_블러.png'
+import suwonSanctuary from './asset/수원성전.png'
+import educationCenter from './asset/교육관.png'
 
 const lots = ref([])
 const loading = ref(true)
@@ -14,7 +17,10 @@ const loginError = ref('')
 const edits = ref({})
 const saving = ref('')
 const notice = ref('')
+const selectedLotId = ref(null)
+const adminPanel = ref(null)
 let timer
+const saveTimers = new Map()
 
 const totals = computed(() => lots.value.reduce((sum, lot) => ({
   capacity: sum.capacity + lot.capacity,
@@ -23,13 +29,16 @@ const totals = computed(() => lots.value.reduce((sum, lot) => ({
 }), { capacity: 0, occupied: 0, available: 0 }))
 
 const lastUpdated = ref('')
+const adminLots = computed(() => selectedLotId.value
+  ? lots.value.filter(lot => lot.id === selectedLotId.value)
+  : lots.value)
 
 async function loadLots() {
   try {
     const response = await fetch('/api/parking-lots')
     if (!response.ok) throw new Error('주차 현황을 불러오지 못했습니다.')
     lots.value = await response.json()
-    lots.value.forEach(lot => { if (edits.value[lot.id] === undefined) edits.value[lot.id] = lot.occupied })
+    lots.value.forEach(lot => { if (edits.value[lot.id] === undefined) edits.value[lot.id] = lot.occupancyRate })
     lastUpdated.value = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
     error.value = ''
   } catch (e) { error.value = e.message } finally { loading.value = false }
@@ -42,7 +51,7 @@ async function simulate() {
   lastUpdated.value = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
 }
 
-function syncEdits() { lots.value.forEach(lot => { edits.value[lot.id] = lot.occupied }) }
+function syncEdits() { lots.value.forEach(lot => { edits.value[lot.id] = lot.occupancyRate }) }
 
 async function checkAuth() {
   const response = await fetch('/api/auth/status')
@@ -73,15 +82,13 @@ async function logout() {
   authenticated.value = false
   adminName.value = ''
   showAdmin.value = false
+  selectedLotId.value = null
   notice.value = ''
 }
 
-function change(id, amount, capacity) {
-  edits.value[id] = Math.min(capacity, Math.max(0, Number(edits.value[id] || 0) + amount))
-}
-
 async function saveLot(lot) {
-  const occupied = Math.min(lot.capacity, Math.max(0, Number(edits.value[lot.id])))
+  const rate = Math.min(100, Math.max(0, Number(edits.value[lot.id])))
+  const occupied = Math.round(lot.capacity * rate / 100)
   saving.value = lot.id
   notice.value = ''
   const response = await fetch(`/api/parking-lots/${lot.id}`, {
@@ -92,9 +99,34 @@ async function saveLot(lot) {
   const updated = await response.json()
   const index = lots.value.findIndex(item => item.id === lot.id)
   lots.value[index] = updated
-  edits.value[lot.id] = updated.occupied
+  edits.value[lot.id] = updated.occupancyRate
   notice.value = `${updated.name} 현황을 저장했습니다.`
   saving.value = ''
+  if (selectedLotId.value === lot.id) closeLotAdmin()
+}
+
+function scheduleSave(lot) {
+  clearTimeout(saveTimers.get(lot.id))
+  saveTimers.set(lot.id, setTimeout(() => {
+    saveTimers.delete(lot.id)
+    saveLot(lot)
+  }, 250))
+}
+
+function toggleAdmin() {
+  selectedLotId.value = null
+  showAdmin.value = !showAdmin.value
+}
+
+function openLotAdmin(lot) {
+  if (!authenticated.value) return
+  selectedLotId.value = lot.id
+  showAdmin.value = true
+}
+
+function closeLotAdmin() {
+  selectedLotId.value = null
+  showAdmin.value = false
 }
 
 function handleExpired() {
@@ -105,14 +137,17 @@ function handleExpired() {
 }
 
 onMounted(() => { loadLots(); checkAuth(); timer = setInterval(loadLots, 10000) })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  saveTimers.forEach(clearTimeout)
+})
 </script>
 
 <template>
   <main class="dashboard">
     <header>
       <div class="brand"><span class="brand-mark">P</span><div><b>은혜와 진리 교회</b><span>실시간 주차 안내</span></div></div>
-      <div class="header-actions"><div class="live"><i></i> LIVE · {{ lastUpdated || '연결 중' }}</div><button v-if="authenticated" class="admin-button active" @click="showAdmin = !showAdmin">관리 중</button><button v-else class="admin-button" @click="showLogin = true">관리자</button></div>
+      <div class="header-actions"><div class="live"><i></i> LIVE · {{ lastUpdated || '연결 중' }}</div><button v-if="authenticated" class="admin-button active" @click="toggleAdmin">관리자</button><button v-else class="admin-button" @click="showLogin = true">성도</button></div>
     </header>
 
     <section class="intro">
@@ -124,29 +159,41 @@ onUnmounted(() => clearInterval(timer))
       </div>
     </section>
 
-    <section v-if="authenticated && showAdmin" class="admin-panel">
-      <div class="admin-head"><div><span>ADMIN CONTROL</span><h2>주차 현황 관리</h2><p>{{ adminName }} 계정으로 로그인됨</p></div><button class="logout" @click="logout">로그아웃</button></div>
-      <div class="admin-grid">
-        <article v-for="lot in lots" :key="`admin-${lot.id}`" class="admin-lot">
+    <div v-if="authenticated && showAdmin" class="admin-panel-shell" :class="{ modal: selectedLotId }" @click.self="closeLotAdmin">
+    <section ref="adminPanel" class="admin-panel">
+      <button v-if="selectedLotId" class="lot-modal-close" type="button" aria-label="팝업 닫기" @click="closeLotAdmin">×</button>
+      <div class="admin-head"><div><span>ADMIN CONTROL</span><h2>{{ selectedLotId ? `${adminLots[0]?.name || ''} 관리` : '주차 현황 관리' }}</h2><p>{{ adminName }} 계정으로 로그인됨</p></div><button v-if="!selectedLotId" class="logout" @click="logout">로그아웃</button></div>
+      <div class="admin-grid" :class="{ focused: selectedLotId }">
+        <article v-for="lot in adminLots" :key="`admin-${lot.id}`" class="admin-lot">
           <div><span>P{{ lot.id }} · {{ lot.direction }}</span><b>{{ lot.name }}</b><small>총 {{ lot.capacity }}면</small></div>
-          <div class="counter"><button @click="change(lot.id, -1, lot.capacity)" aria-label="한 대 감소">−</button><label><input v-model.number="edits[lot.id]" type="number" min="0" :max="lot.capacity"><span>이용 중</span></label><button @click="change(lot.id, 1, lot.capacity)" aria-label="한 대 증가">＋</button></div>
-          <button class="save" :disabled="saving === lot.id" @click="saveLot(lot)">{{ saving === lot.id ? '저장 중…' : '현황 저장' }}</button>
+          <div class="rate-control">
+            <div><strong>{{ edits[lot.id] }}%</strong><span>약 {{ Math.round(lot.capacity * edits[lot.id] / 100) }}대 이용</span></div>
+            <div class="vertical-slider">
+              <input v-model.number="edits[lot.id]" type="range" min="0" max="100" step="1" orient="vertical" :style="{ '--rate': `${edits[lot.id]}%` }" :aria-label="`${lot.name} 주차율`" @input="scheduleSave(lot)">
+            </div>
+          </div>
         </article>
       </div>
-      <div class="admin-bottom"><span>{{ notice || '변경할 이용 대수를 입력하고 저장하세요.' }}</span><button @click="simulate">데모 현황 생성</button></div>
+      <div class="admin-bottom"><span>{{ notice || '슬라이더를 움직이면 주차율이 자동 저장됩니다.' }}</span><button @click="simulate">데모 현황 생성</button></div>
     </section>
+    </div>
 
     <p v-if="error" class="error">{{ error }} 백엔드 서버가 실행 중인지 확인해주세요.</p>
-    <section class="map" :class="{ loading }">
-      <div class="road vertical"><span>교회로</span></div><div class="road horizontal"><span>은혜길</span></div>
+    <section class="map" :class="{ loading }" :style="{ backgroundImage: `url(${blurredMap})` }">
       <div class="compass"><b>↑</b><span>N</span></div>
-      <div class="church"><div class="cross">✝</div><div class="church-roof"></div><div class="church-body"><b>은혜와 진리 교회</b><span>GRACE CHURCH</span></div></div>
-      <ParkingLot v-for="lot in lots" :key="lot.id" :lot="lot" :class="`lot-${lot.id}`" />
-      <div class="trees trees-a">● ● ●</div><div class="trees trees-b">● ●</div>
+      <div class="building church-building">
+        <img :src="suwonSanctuary" alt="수원성전">
+        <b>수원성전</b>
+      </div>
+      <div class="building education-building">
+        <img :src="educationCenter" alt="교육관">
+        <b>교육관</b>
+      </div>
+      <ParkingLot v-for="lot in lots" :key="lot.id" :lot="lot" :class="[`lot-${lot.id}`, { manageable: authenticated }]" @click="openLotAdmin(lot)" />
       <div class="legend"><span><i class="dot free"></i>여유</span><span><i class="dot normal"></i>보통</span><span><i class="dot busy"></i>혼잡</span></div>
     </section>
 
-    <footer><span>물결 높이는 현재 주차율을 나타냅니다.</span><button v-if="authenticated" @click="showAdmin = !showAdmin">{{ showAdmin ? '관리 화면 닫기' : '현황 관리' }}</button></footer>
+    <footer><span>물결 높이는 현재 주차율을 나타냅니다.</span><button v-if="authenticated" @click="toggleAdmin">{{ showAdmin ? '관리 화면 닫기' : '현황 관리' }}</button></footer>
 
     <div v-if="showLogin" class="modal-backdrop" @click.self="showLogin = false">
       <form class="login-modal" @submit.prevent="login">
